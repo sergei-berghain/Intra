@@ -43,11 +43,13 @@ import android.view.LayoutInflater;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.CompoundButton;
 import android.widget.ImageView;
 import android.widget.Switch;
 import android.widget.TextView;
+import android.widget.Toast;
 import androidx.annotation.DrawableRes;
 import androidx.annotation.IdRes;
 import androidx.annotation.StringRes;
@@ -65,16 +67,21 @@ import androidx.preference.PreferenceManager;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import app.intra.R;
+import app.intra.net.doh.Race;
 import app.intra.net.doh.ServerConnection;
+import app.intra.net.doh.ServerConnectionFactory;
 import app.intra.net.doh.Transaction;
+import app.intra.sys.LogWrapper;
 import app.intra.sys.Names;
 import app.intra.sys.PersistentState;
 import app.intra.sys.QueryTracker;
+import app.intra.sys.RemoteConfig;
 import app.intra.sys.VpnController;
 import app.intra.sys.VpnState;
+import app.intra.ui.settings.ServerApprovalDialogFragment;
 import app.intra.ui.settings.SettingsFragment;
 import com.google.android.material.navigation.NavigationView;
-import com.google.firebase.crash.FirebaseCrash;
+import com.google.firebase.analytics.FirebaseAnalytics;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.net.SocketException;
@@ -98,6 +105,8 @@ public class MainActivity extends AppCompatActivity
   private RecyclerView.LayoutManager layoutManager;
   private View controlView = null;
   private Timer activityTimer;
+
+  private SettingsFragment settingsFragment = null;
 
   private BroadcastReceiver messageReceiver =
       new BroadcastReceiver() {
@@ -151,6 +160,9 @@ public class MainActivity extends AppCompatActivity
     // Sync old settings into new preferences if necessary.
     PersistentState.syncLegacyState(this);
 
+    // Start an asynchronous fetch for the Firebase remote configuration.
+    RemoteConfig.update();
+
     // Export defaults into preferences.  See https://developer.android.com/guide/topics/ui/settings#Defaults
     PreferenceManager.setDefaultValues(this, R.xml.preferences, false);
 
@@ -202,10 +214,10 @@ public class MainActivity extends AppCompatActivity
             chooseView(R.id.settings);
             return true;
           case R.id.support:
-            openUrl("https://getintra.org/help");
+            openUrl("https://support.getintra.org/");
             return true;
           case R.id.privacy:
-            openUrl("https://developers.google.com/speed/public-dns/privacy");
+            openUrl("https://getintra.org/privacy");
             return true;
           case R.id.tos:
             openUrl("https://jigsaw.google.com/jigsaw-tos.html");
@@ -282,6 +294,36 @@ public class MainActivity extends AppCompatActivity
             }
           }
         });
+
+    // The try-all-servers button is normally hidden, and only becomes visible in the failing state.
+    final Button tryAllButton = controlView.findViewById(R.id.try_all_servers_button);
+    // Clicking tryAllButton starts a connection race in a new thread.  This status is
+    // not recorded in persistent state, so if the activity is destroyed and recreated while
+    // the race is running, the race will be lost and the user will have to click the
+    // button again.
+    tryAllButton.setOnClickListener((View view) -> {
+      tryAllButton.setEnabled(false);
+      tryAllButton.setText(R.string.checking_servers);
+      String[] urls = getResources().getStringArray(R.array.urls);
+      FirebaseAnalytics analytics = FirebaseAnalytics.getInstance(this);
+      analytics.logEvent(Names.TRY_ALL_REQUESTED.name(), null);
+      // The result needs to be posted to the UI thread before we can make UI changes.
+      new Race(new ServerConnectionFactory(this), urls, (int index) -> view.post(() -> {
+        if (index >= 0) {
+          // By the time this callback runs, MainActivity may have been stopped.  In this situation
+          // showing a DialogFragment directly causes an IllegalStateException.  Using
+          // commitAllowingStateLoss() avoids this problem.
+          getSupportFragmentManager().beginTransaction()
+              .add(new ServerApprovalDialogFragment(index), "dialog")
+              .commitAllowingStateLoss();
+        } else {
+          Toast.makeText(this, R.string.all_servers_failed, Toast.LENGTH_LONG).show();
+          analytics.logEvent(Names.TRY_ALL_FAILED.name(), null);
+        }
+        tryAllButton.setText(R.string.try_all_servers);
+        tryAllButton.setEnabled(true);
+      })).start();
+    });
 
     // Set up click listeners for the info boxes.
     setInfoClicker(R.id.lifetime_queries_box, InfoPage.LIFETIME_QUERIES);
@@ -392,7 +434,7 @@ public class MainActivity extends AppCompatActivity
     VpnController controller = VpnController.getInstance();
     VpnState state = controller.getState(this);
     if (state.activationRequested && !state.on) {
-      FirebaseCrash.logcat(Log.INFO, LOG_TAG, "Autostart enabled");
+      LogWrapper.log(Log.INFO, LOG_TAG, "Autostart enabled");
       prepareAndStartDnsVpn();
     }
   }
@@ -421,7 +463,7 @@ public class MainActivity extends AppCompatActivity
         startDnsVpnService();
       }
     } else {
-      FirebaseCrash.logcat(Log.ERROR, LOG_TAG, "Device does not support system-wide VPN mode.");
+      LogWrapper.log(Log.ERROR, LOG_TAG, "Device does not support system-wide VPN mode.");
     }
   }
 
@@ -437,7 +479,7 @@ public class MainActivity extends AppCompatActivity
     } catch (NullPointerException e) {
       // This exception is not mentioned in the documentation, but it has been encountered by Intra
       // users and also by other developers, e.g. https://stackoverflow.com/questions/45470113.
-      FirebaseCrash.report(e);
+      LogWrapper.logException(e);
       return false;
     }
     if (prepareVpnIntent != null) {
@@ -540,13 +582,14 @@ public class MainActivity extends AppCompatActivity
         }
       }
     } catch (SocketException e) {
-      FirebaseCrash.report(e);
+      LogWrapper.logException(e);
     }
     return false;
   }
 
   @Override
   public void onActivityResult(int request, int result, Intent data) {
+    super.onActivityResult(request, result, data);
     if (request == REQUEST_CODE_PREPARE_VPN) {
       if (result == RESULT_OK) {
         startDnsVpnService();
@@ -572,6 +615,10 @@ public class MainActivity extends AppCompatActivity
     final TextView indicatorText = controlView.findViewById(R.id.indicator);
     indicatorText.setText(status.activationRequested ? R.string.indicator_on : R.string.indicator_off);
 
+    // Hide server change button by default
+    final Button changeServerButton = controlView.findViewById(R.id.try_all_servers_button);
+    changeServerButton.setVisibility(View.INVISIBLE);
+
     // Change status and explanation text
     final int statusId;
     final int explanationId;
@@ -588,8 +635,9 @@ public class MainActivity extends AppCompatActivity
         explanationId = R.string.explanation_protected;
       } else {
         // status.connectionState == ServerConnection.State.FAILING
-        statusId = R.string.status_protected;
+        statusId = R.string.status_failing;
         explanationId = R.string.explanation_failing;
+        changeServerButton.setVisibility(View.VISIBLE);
       }
     } else if (isAnotherVpnActive()) {
       statusId = R.string.status_exposed;
@@ -610,7 +658,8 @@ public class MainActivity extends AppCompatActivity
 
     final int colorId;
     if (status.on) {
-      colorId = R.color.accent_good;
+      colorId = status.connectionState != ServerConnection.State.FAILING ? R.color.accent_good :
+          R.color.accent_bad;
     } else if (privateDnsMode == PrivateDnsMode.STRICT) {
       // If the VPN is off but we're in strict mode, show the status in white.  This isn't a bad
       // state, but Intra isn't helping.
@@ -686,13 +735,13 @@ public class MainActivity extends AppCompatActivity
   }
 
   private void showSettings() {
-    SettingsFragment fragment = new SettingsFragment();
-    fragment.collectInstalledApps(getApplicationContext().getPackageManager());
+    settingsFragment = new SettingsFragment();
+    settingsFragment.collectInstalledApps(getApplicationContext().getPackageManager());
 
     // Display the fragment in its designated location.
     getSupportFragmentManager().beginTransaction()
-        .replace(R.id.settings, fragment)
-        .commit();
+        .replace(R.id.settings, settingsFragment)
+        .commitNow();
   }
 
   private View chooseView(int id) {

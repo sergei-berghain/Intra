@@ -33,10 +33,11 @@
   <string name="status_starting">Εκκίνηση…</string>
   <string name="explanation_starting">Περιμένετε.  Το Intra δημιουργεί μια σύνδεση με τον διακομιστή.</string>
   <string name="status_waiting">Αναμονή…</string>
+  <string name="status_failing">Αποτυχία</string>
   <string name="explanation_offline">Η συσκευή σας είναι εκτός σύνδεσης.  Το Intra αναμένει μια σύνδεση δικτύου.</string>
   <string name="explanation_vpn">Το Intra εντόπισε ένα άλλο VPN στη συσκευή σας.  Αν ενεργοποιήσετε το Intra, αυτό το VPN θα απενεργοποιηθεί.
     Το Intra δεν είναι το ίδιο ασφαλές με ένα αξιόπιστο VPN.</string>
-  <string name="explanation_failing">Προειδοποίηση: Τα ερωτήματα αποτυγχάνουν.  Εξετάστε το ενδεχόμενο επιλογής ενός διαφορετικού διακομιστή και επανεκκίνησης του Intra.</string>
+  <string name="explanation_failing">Προειδοποίηση: Τα ερωτήματα αποτυγχάνουν.  Εξετάστε το ενδεχόμενο επιλογής ενός διαφορετικού διακομιστή ή επανεκκίνησης του Intra.</string>
   <string name="system_details">Λεπτομέρειες συστήματος</string>
   <string name="num_requests">Ερωτήματα έως τώρα</string>
   <string name="num_requests_headline">Τα ερωτήματα DNS πραγματοποιούνται όταν η συσκευή σας αναζητά τη διεύθυνση IP για ένα όνομα τομέα</string>
@@ -78,6 +79,13 @@
   <string name="destination_label">Διακομιστής προορισμού</string>
   <string name="server_choice">Επιλογή διακομιστή DNS μέσω HTTPS</string>
   <string name="server_choice_summary">Αυτήν τη στιγμή %s</string>
+  <string name="server_choice_builtin">Ενσωματωμένος διακομιστής</string>
+  <string name="server_choice_website_notice">Επισκεφτείτε τον <a href="https://www.example.com/">ιστότοπό της</a> για να ελέγξετε την πολιτική απορρήτου της και τους ισχύοντες όρους και προϋποθέσεις.</string>
+  <string name="server_website_button">Επίσκεψη ιστοτόπου</string>
+  <string name="try_all_servers">Δοκιμή όλων των ενσωματωμένων διακομιστών</string>
+  <string name="checking_servers">Έλεγχος όλων των διακομιστών</string>
+  <string name="found_fastest">Ο ταχύτερος διακομιστής σας είναι ο %s.</string>
+  <string name="all_servers_failed">Αποτυχία εντοπισμού διακομιστή σε λειτουργία: η σύνδεση απέτυχε σε όλους τους ενσωματωμένους διακομιστές.</string>
   <string name="server_choice_custom">URL προσαρμοσμένου διακομιστή</string>
   <string name="server_choice_warning">Ο προσαρμοσμένος διακομιστής πρέπει να είναι ένα έγκυρο URL https://</string>
   <string name="excluded_apps">Εφαρμογές που εξαιρούνται</string>

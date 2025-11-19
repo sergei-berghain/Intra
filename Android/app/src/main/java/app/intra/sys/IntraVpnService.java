@@ -15,6 +15,8 @@ limitations under the License.
 */
 package app.intra.sys;
 
+import static app.intra.net.doh.ServerConnectionFactory.equalUrls;
+
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -23,12 +25,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.content.res.AssetManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkInfo;
 import android.net.VpnService;
 import android.os.Build;
+import android.os.Build.VERSION;
+import android.os.Build.VERSION_CODES;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.preference.PreferenceManager;
@@ -38,16 +41,16 @@ import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 import app.intra.R;
 import app.intra.net.VpnAdapter;
 import app.intra.net.doh.ServerConnection;
-import app.intra.net.doh.StandardServerConnection;
+import app.intra.net.doh.ServerConnectionFactory;
 import app.intra.net.doh.Transaction;
 import app.intra.net.doh.google.GoogleServerConnection;
-import app.intra.net.doh.google.GoogleServerDatabase;
+import app.intra.net.socks.GoVpnAdapter;
 import app.intra.net.socks.SocksVpnAdapter;
 import app.intra.net.split.SplitVpnAdapter;
 import app.intra.sys.NetworkManager.NetworkListener;
 import app.intra.ui.MainActivity;
 import com.google.firebase.analytics.FirebaseAnalytics;
-import com.google.firebase.crash.FirebaseCrash;
+import com.google.firebase.remoteconfig.FirebaseRemoteConfig;
 import java.util.Calendar;
 
 public class IntraVpnService extends VpnService implements NetworkListener,
@@ -55,7 +58,8 @@ public class IntraVpnService extends VpnService implements NetworkListener,
 
   private static final String LOG_TAG = "IntraVpnService";
   private static final int SERVICE_ID = 1; // Only has to be unique within this app.
-  private static final String CHANNEL_ID = "vpn";
+  private static final String MAIN_CHANNEL_ID = "vpn";
+  private static final String WARNING_CHANNEL_ID = "warning";
   private static final String NO_PENDING_CONNECTION = "This value is not a possible URL.";
 
   // The network manager is populated in onStartCommand.  Its main function is to enable delayed
@@ -104,7 +108,7 @@ public class IntraVpnService extends VpnService implements NetworkListener,
   }
 
   private synchronized void spawnServerUpdate() {
-    if (networkManager != null && serverConnection != null) {
+    if (networkManager != null) {
       new Thread(
           new Runnable() {
             public void run() {
@@ -149,12 +153,12 @@ public class IntraVpnService extends VpnService implements NetworkListener,
       String description = getString(R.string.channel_description);
       // LOW is the lowest importance that is allowed with startForeground in Android O.
       int importance = NotificationManager.IMPORTANCE_LOW;
-      NotificationChannel channel = new NotificationChannel(CHANNEL_ID, name, importance);
+      NotificationChannel channel = new NotificationChannel(MAIN_CHANNEL_ID, name, importance);
       channel.setDescription(description);
 
       NotificationManager notificationManager = getSystemService(NotificationManager.class);
       notificationManager.createNotificationChannel(channel);
-      builder = new Notification.Builder(this, CHANNEL_ID);
+      builder = new Notification.Builder(this, MAIN_CHANNEL_ID);
     } else {
       builder = new Notification.Builder(this);
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN) {
@@ -219,17 +223,16 @@ public class IntraVpnService extends VpnService implements NetworkListener,
     // Bootstrap the new server connection, which may require resolving the new server's name, using
     // the current DNS configuration.
     Bundle bootstrap = new Bundle();
+    bootstrap.putString(Names.SERVER.name(),
+        PersistentState.extractHostForAnalytics(this, url));
     long beforeBootstrap = SystemClock.elapsedRealtime();
-    final ServerConnection newConnection;
-    if (equalUrls(url, null)) {
-      // Use the Google Resolver
-      AssetManager assets = this.getApplicationContext().getAssets();
-      newConnection = GoogleServerConnection.get(new GoogleServerDatabase(this, assets));
-    } else {
-      newConnection = StandardServerConnection.get(url);
-    }
+    final ServerConnection newConnection = (new ServerConnectionFactory(this)).get(url);
 
     if (newConnection != null) {
+      if (newConnection instanceof GoogleServerConnection &&
+          ((GoogleServerConnection)newConnection).didBootstrapWithFallback()) {
+        bootstrap.putString(Names.FALLBACK.name(), Names.ALTERNATE_HOSTNAME.name());
+      }
       controller.onConnectionStateChanged(this, ServerConnection.State.WORKING);
 
       // Measure bootstrap delay.
@@ -259,20 +262,6 @@ public class IntraVpnService extends VpnService implements NetworkListener,
   }
 
   /**
-   * @return True if these URLs represents the same server.
-   */
-  private static boolean equalUrls(String url1, String url2) {
-    // null and "" are equivalent, representing the default server.
-    if (url1 == null) {
-      url1 = "";
-    }
-    if (url2 == null) {
-      url2 = "";
-    }
-    return url1.equals(url2);
-  }
-
-  /**
    * Starts the VPN. This method performs network activity, so it must not run on the main thread.
    * This method is idempotent, and is marked synchronized so that it can safely be called from a
    * freshly spawned thread.
@@ -287,7 +276,7 @@ public class IntraVpnService extends VpnService implements NetworkListener,
 
     VpnController.getInstance().onStartComplete(this, vpnAdapter != null);
     if (vpnAdapter == null) {
-      FirebaseCrash.logcat(Log.WARN, LOG_TAG, "Failed to startVpn VPN adapter");
+      LogWrapper.log(Log.WARN, LOG_TAG, "Failed to startVpn VPN adapter");
       stopSelf();
     }
   }
@@ -305,13 +294,13 @@ public class IntraVpnService extends VpnService implements NetworkListener,
     if (vpnAdapter != null) {
       vpnAdapter.start();
     } else {
-      FirebaseCrash.logcat(Log.WARN, LOG_TAG, "Restart failed");
+      LogWrapper.log(Log.WARN, LOG_TAG, "Restart failed");
     }
   }
 
   @Override
   public void onCreate() {
-    FirebaseCrash.logcat(Log.INFO, LOG_TAG, "Creating DNS VPN service");
+    LogWrapper.log(Log.INFO, LOG_TAG, "Creating DNS VPN service");
     VpnController.getInstance().setIntraVpnService(this);
 
     firebaseAnalytics = FirebaseAnalytics.getInstance(this);
@@ -320,11 +309,52 @@ public class IntraVpnService extends VpnService implements NetworkListener,
   }
 
   public void signalStopService(boolean userInitiated) {
-    // TODO(alalama): display alert if not user initiated
-    FirebaseCrash.logcat(
+    LogWrapper.log(
         Log.INFO,
         LOG_TAG,
         String.format("Received stop signal. User initiated: %b", userInitiated));
+
+    if (!userInitiated) {
+      final long[] vibrationPattern = {1000}; // Vibrate for one second.
+      // Show revocation warning
+      Notification.Builder builder;
+      NotificationManager notificationManager =
+          (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+      if (VERSION.SDK_INT >= VERSION_CODES.O) {
+        CharSequence name = getString(R.string.warning_channel_name);
+        String description = getString(R.string.warning_channel_description);
+        int importance = NotificationManager.IMPORTANCE_HIGH;
+        NotificationChannel channel = new NotificationChannel(WARNING_CHANNEL_ID, name, importance);
+        channel.setDescription(description);
+        channel.enableVibration(true);
+        channel.setVibrationPattern(vibrationPattern);
+
+        notificationManager.createNotificationChannel(channel);
+        builder = new Notification.Builder(this, WARNING_CHANNEL_ID);
+      } else {
+        builder = new Notification.Builder(this);
+        builder.setVibrate(vibrationPattern);
+        if (VERSION.SDK_INT >= VERSION_CODES.JELLY_BEAN) {
+          // Only available in API >= 16.  Deprecated in API 26.
+          builder = builder.setPriority(Notification.PRIORITY_MAX);
+        }
+      }
+
+      PendingIntent mainActivityIntent = PendingIntent.getActivity(
+          this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_UPDATE_CURRENT);
+
+      builder.setSmallIcon(R.drawable.ic_status_bar)
+          .setContentTitle(getResources().getText(R.string.warning_title))
+          .setContentText(getResources().getText(R.string.notification_content))
+          .setFullScreenIntent(mainActivityIntent, true)  // Open the main UI if possible.
+          .setAutoCancel(true);
+
+      if (VERSION.SDK_INT >= VERSION_CODES.LOLLIPOP) {
+        builder.setCategory(Notification.CATEGORY_ERROR);
+      }
+
+      notificationManager.notify(0, builder.getNotification());
+    }
 
     stopVpnAdapter();
     stopSelf();
@@ -337,6 +367,9 @@ public class IntraVpnService extends VpnService implements NetworkListener,
     // SocksVpnAdapter.  Additionally, M and later also exhibit DownloadManager bugs when used
     // with a split-tunnel VPN.
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      if (FirebaseRemoteConfig.getInstance().getBoolean("use_go_tun2socks")) {
+        return GoVpnAdapter.establish(this);
+      }
       return SocksVpnAdapter.establish(this);
     }
     // Pre-M we prefer SplitVpnAdapter, which uses much less CPU and RAM (important for older
@@ -348,12 +381,16 @@ public class IntraVpnService extends VpnService implements NetworkListener,
 
   private synchronized void startVpnAdapter() {
     if (vpnAdapter == null) {
-      FirebaseCrash.logcat(Log.INFO, LOG_TAG, "Starting DNS resolver");
+      LogWrapper.log(Log.INFO, LOG_TAG, "Starting VPN adapter");
       vpnAdapter = makeVpnAdapter();
       if (vpnAdapter != null) {
         vpnAdapter.start();
+
+        Bundle event = new Bundle();
+        event.putString(Names.MODE.name(), vpnAdapter.getClass().getSimpleName());
+        FirebaseAnalytics.getInstance(this).logEvent(Names.STARTVPN.name(), event);
       } else {
-        FirebaseCrash.logcat(Log.ERROR, LOG_TAG, "Failed to start VPN adapter!");
+        LogWrapper.log(Log.ERROR, LOG_TAG, "Failed to start VPN adapter!");
       }
     }
   }
@@ -368,7 +405,7 @@ public class IntraVpnService extends VpnService implements NetworkListener,
 
   @Override
   public synchronized void onDestroy() {
-    FirebaseCrash.logcat(Log.INFO, LOG_TAG, "Destroying DNS VPN service");
+    LogWrapper.log(Log.INFO, LOG_TAG, "Destroying DNS VPN service");
 
     PreferenceManager.getDefaultSharedPreferences(this).
         unregisterOnSharedPreferenceChangeListener(this);
@@ -390,44 +427,11 @@ public class IntraVpnService extends VpnService implements NetworkListener,
 
   @Override
   public void onRevoke() {
-    FirebaseCrash.logcat(Log.WARN, LOG_TAG, "VPN service revoked.");
-    stopVpnAdapter();
+    LogWrapper.log(Log.WARN, LOG_TAG, "VPN service revoked.");
     stopSelf();
 
     // Disable autostart if VPN permission is revoked.
     PersistentState.setVpnEnabled(this, false);
-
-    // Show revocation warning
-    Notification.Builder builder;
-    NotificationManager notificationManager =
-        (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      CharSequence name = getString(R.string.warning_channel_name);
-      String description = getString(R.string.warning_channel_description);
-      int importance = NotificationManager.IMPORTANCE_HIGH;
-      NotificationChannel channel = new NotificationChannel(CHANNEL_ID, name, importance);
-      channel.setDescription(description);
-
-      notificationManager.createNotificationChannel(channel);
-      builder = new Notification.Builder(this, CHANNEL_ID);
-    } else {
-      builder = new Notification.Builder(this);
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN) {
-        // Only available in API >= 16.  Deprecated in API 26.
-        builder = builder.setPriority(Notification.PRIORITY_MAX);
-      }
-    }
-
-    PendingIntent mainActivityIntent = PendingIntent.getActivity(
-        this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_UPDATE_CURRENT);
-
-    builder.setSmallIcon(R.drawable.ic_status_bar)
-        .setContentTitle(getResources().getText(R.string.warning_title))
-        .setContentText(getResources().getText(R.string.notification_content))
-        .setFullScreenIntent(mainActivityIntent, true)  // Open the main UI if possible.
-        .setAutoCancel(true);
-
-    notificationManager.notify(0, builder.getNotification());
   }
 
   public VpnService.Builder newBuilder() {
@@ -445,7 +449,7 @@ public class IntraVpnService extends VpnService implements NetworkListener,
         // Play Store incompatibility is a known issue, so always exclude it.
         builder = builder.addDisallowedApplication("com.android.vending");
       } catch (PackageManager.NameNotFoundException e) {
-        FirebaseCrash.report(e);
+        LogWrapper.logException(e);
         Log.e(LOG_TAG, "Failed to exclude an app", e);
       }
     }
@@ -500,7 +504,7 @@ public class IntraVpnService extends VpnService implements NetworkListener,
   // NetworkListener interface implementation
   @Override
   public void onNetworkConnected(NetworkInfo networkInfo) {
-    FirebaseCrash.logcat(Log.INFO, LOG_TAG, "Connected event.");
+    LogWrapper.log(Log.INFO, LOG_TAG, "Connected event.");
     setNetworkConnected(true);
     // This code is used to start the VPN for the first time, but startVpn is idempotent, so we can
     // call it every time. startVpn performs network activity so it has to run on a separate thread.
@@ -516,7 +520,7 @@ public class IntraVpnService extends VpnService implements NetworkListener,
 
   @Override
   public void onNetworkDisconnected() {
-    FirebaseCrash.logcat(Log.INFO, LOG_TAG, "Disconnected event.");
+    LogWrapper.log(Log.INFO, LOG_TAG, "Disconnected event.");
     setNetworkConnected(false);
     VpnController.getInstance().onConnectionStateChanged(this, null);
   }

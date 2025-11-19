@@ -17,11 +17,11 @@ package app.intra.sys;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import android.preference.PreferenceManager;
 import android.util.Log;
 import app.intra.R;
 import app.intra.ui.settings.Untemplate;
-import com.google.firebase.crash.FirebaseCrash;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.util.Arrays;
@@ -78,7 +78,7 @@ public class PersistentState {
 
     // There is no URL setting, so read the legacy server name.
     SharedPreferences settings = getInternalState(context);
-    String defaultDomain = context.getResources().getStringArray(R.array.domains)[0];
+    String defaultDomain = context.getResources().getString(R.string.domain0);
     String domain = settings.getString(SERVER_KEY, defaultDomain);
 
     if (domain == null) {
@@ -87,26 +87,32 @@ public class PersistentState {
       return;
     }
 
-    // Get the corresponding URL.
-    String[] domains = context.getResources().getStringArray(R.array.domains);
+    // Special case: url 0 is the nonstandard DoH service on dns.google.com.
+    // TODO: Remove this special case once dns.google.com transitions to standard DoH.
     String[] urls = context.getResources().getStringArray(R.array.urls);
     String url = null;
-    for (int i = 0; i < domains.length; ++i) {
-      if (domains[i].equals(domain)) {
+    if (domain.equals(defaultDomain)) {
+      url = urls[0];
+    }
+
+    // Look for the corresponding URL among the other builtin servers.
+    for (int i = 1; i < urls.length; ++i) {
+      Uri parsed = Uri.parse(urls[i]);
+
+      if (domain.equals(parsed.getHost())) {
         url = urls[i];
         break;
       }
     }
 
     if (url == null) {
-      FirebaseCrash.logcat(Log.WARN, LOG_TAG, "Legacy domain is unrecognized");
+      LogWrapper.log(Log.WARN, LOG_TAG, "Legacy domain is unrecognized");
       return;
     }
     setServerUrl(context, url);
   }
 
-  // Apart from syncLegacyState() above, the URL is only set by the PreferenceScreen, not by Intra.
-  private static void setServerUrl(Context context, String url) {
+  public static void setServerUrl(Context context, String url) {
     SharedPreferences.Editor editor = getUserPreferences(context).edit();
     editor.putString(URL_KEY, url);
     editor.apply();
@@ -120,19 +126,39 @@ public class PersistentState {
     return Untemplate.strip(urlTemplate);
   }
 
+  private static String extractHost(String url) {
+    try {
+      URL parsed = new URL(url);
+      return parsed.getHost();
+    } catch (MalformedURLException e) {
+      LogWrapper.log(Log.WARN, LOG_TAG, "URL is corrupted");
+      return null;
+    }
+  }
+
   public static String getServerName(Context context) {
     String url = getServerUrl(context);
     if (url == null || url.isEmpty()) {
       return context.getResources().getString(R.string.domain0);
     }
+    return extractHost(url);
+  }
 
-    try {
-      URL parsed = new URL(url);
-      return parsed.getHost();
-    } catch (MalformedURLException e) {
-      FirebaseCrash.logcat(Log.WARN, LOG_TAG, "Stored URL is corrupted");
-      return null;
+  /**
+   * Extract the hostname from the URL, while avoiding disclosure of custom servers.
+   * @param url A DoH server configuration url (or url template).
+   * @return Returns the domain name in the URL, or "CUSTOM_SERVER" if the url is not one of the
+   * built-in servers.
+   */
+  public static String extractHostForAnalytics(Context context, String url) {
+    if (url == null || url.isEmpty()) {
+      return context.getResources().getString(R.string.domain0);
     }
+    String[] urls = context.getResources().getStringArray(R.array.urls);
+    if (Arrays.asList(urls).contains(url)) {
+      return extractHost(url);
+    }
+    return Names.CUSTOM_SERVER.name();
   }
 
   public static Set<String> getExtraGoogleV4Servers(Context context) {

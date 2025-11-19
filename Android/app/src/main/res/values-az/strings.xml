@@ -30,10 +30,11 @@
   <string name="status_starting">Başladılır…</string>
   <string name="explanation_starting">Başlayır.  Intra server bağlantısı yaradır.</string>
   <string name="status_waiting">Gözləyin…</string>
+  <string name="status_failing">Bağlantı alınmır</string>
   <string name="explanation_offline">Cihaz oflayndır.  Intra üçün şəbəkə bağlantısı lazımdır.</string>
   <string name="explanation_vpn">Intra cihazda başqa VPN aşkar edib.  Intra\'nı aktiv etsəniz, həmin VPN deaktiv ediləcək.
     Intra etibarlı VPN qədər güvənli deyil.</string>
-  <string name="explanation_failing">Xəbərdarlıq: Sorğular həyata keçirilmir.  Başqa server seçin və Intra\'nı yenidən başladın.</string>
+  <string name="explanation_failing">Xəbərdarlıq: Sorğular işlənilmir.  Başqa server seçin və ya Intra\'nı yenidən başladın.</string>
   <string name="system_details">Sistem məlumatı</string>
   <string name="num_requests">Bütün sorğular</string>
   <string name="num_requests_headline">DNS sorğuları cihaz domen adı üçün IP ünvanı axtardıqda ortaya çıxır</string>
@@ -66,6 +67,13 @@
   <string name="destination_label">Məkan serveri</string>
   <string name="server_choice">HTTPS Serveri üzrə DNS Seçin</string>
   <string name="server_choice_summary">Cari %s</string>
+  <string name="server_choice_builtin">Daxili server</string>
+  <string name="server_choice_website_notice">Onların məxfilik siyasəti və müvafiq xidmət şərtlərinə baxmaq üçün <a href="https://www.example.com/">veb saytlarına</a> daxil olun.</string>
+  <string name="server_website_button">Veb sayta daxil olun</string>
+  <string name="try_all_servers">Bütün daxili serverləri sınayın</string>
+  <string name="checking_servers">Bütün serverlər yoxlanılır</string>
+  <string name="found_fastest">Ən sürətli serveriniz: %s</string>
+  <string name="all_servers_failed">İşləyən serveri müəyyən etmək alınmadı: bağlantı bütün daxili serverlərdə itdi.</string>
   <string name="server_choice_custom">Fərdi server linki</string>
   <string name="server_choice_warning">Fərdi serverin linki https:// ilə başlayan düzgün link olmalıdır Link</string>
   <string name="excluded_apps">Intra\'dan istifadə etməyəcək tətbiqlər</string>

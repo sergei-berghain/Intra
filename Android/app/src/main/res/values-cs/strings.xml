@@ -30,6 +30,7 @@
   <string name="status_starting">Spouštění…</string>
   <string name="explanation_starting">Vydržte.  Aplikace Intra navazuje připojení k serveru.</string>
   <string name="status_waiting">Čekání…</string>
+  <string name="status_failing">Selhávání</string>
   <string name="explanation_offline">Vaše zařízení je offline.  Aplikace Intra čeká na připojení k síti.</string>
   <string name="explanation_vpn">Aplikace Intra na vašem zařízení objevila jinou síť VPN.  Pokud aktivujete aplikaci Intra, tato síť VPN se deaktivuje.
     Aplikace Intra není tak bezpečná jako důvěryhodná síť VPN.</string>
@@ -66,6 +67,13 @@
   <string name="destination_label">Cílový server</string>
   <string name="server_choice">Vyberte server DNS over HTTPS</string>
   <string name="server_choice_summary">Momentálně %s</string>
+  <string name="server_choice_builtin">Zabudovaný server</string>
+  <string name="server_choice_website_notice">Zásady ochrany soukromí a platné smluvní podmínky najdete na jejich <a href="https://www.example.com/">webových stránkách</a>.</string>
+  <string name="server_website_button">Přejít na web</string>
+  <string name="try_all_servers">Zkusit všechny zabudované servery</string>
+  <string name="checking_servers">Kontrolují se všechny servery</string>
+  <string name="found_fastest">Váš nejrychlejší server je %s.</string>
+  <string name="all_servers_failed">Nepodařilo se najít fungující server: připojení ke všem zabudovaným serverům selhalo.</string>
   <string name="server_choice_custom">Adresa vlastního serveru</string>
   <string name="server_choice_warning">Vlastní server musí být platná adresa URL s https://</string>
   <string name="excluded_apps">Nechráněné aplikace</string>

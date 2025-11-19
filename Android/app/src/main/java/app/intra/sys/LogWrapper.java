@@ -15,23 +15,35 @@ limitations under the License.
 */
 package app.intra.sys;
 
-import com.google.firebase.crash.FirebaseCrash;
+import android.util.Log;
+import app.intra.BuildConfig;
+import com.crashlytics.android.Crashlytics;
 
 /**
- * Wrapper for Firebase Crash Reporting.  This allows unit testing of classes that contain logging.
+ * Wrapper for Crashlytics.  This allows unit testing of classes that contain logging and allows
+ * us to cleanly disable Crashlytics in debug builds.
+ * See https://stackoverflow.com/questions/16986753/how-to-disable-crashlytics-during-development
  */
 public class LogWrapper {
-  public static void report(Throwable t) {
+  public static void logException(Throwable t) {
+    if (BuildConfig.DEBUG) {
+      Log.e("LogWrapper", "Error", t);
+      return;
+    }
     try {
-      FirebaseCrash.report(t);
+      Crashlytics.logException(t);
     } catch (IllegalStateException e) {
       // This only occurs during unit tests.
     }
   }
 
-  public static void logcat(int i, String s, String s1) {
+  public static void log(int i, String s, String s1) {
+    if (BuildConfig.DEBUG) {
+      Log.println(i, s, s1);
+      return;
+    }
     try {
-      FirebaseCrash.logcat(i, s, s1);
+      Crashlytics.log(i, s, s1);
     } catch (IllegalStateException e) {
       // This only occurs during unit tests.
     }

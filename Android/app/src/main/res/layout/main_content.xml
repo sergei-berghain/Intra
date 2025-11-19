@@ -86,8 +86,20 @@
             tools:text="@string/explanation_vpn"
             android:textColor="@color/indicator"/>
 
+    <Button
+        android:id="@+id/try_all_servers_button"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:text="@string/try_all_servers"
+        android:visibility="invisible"
+        app:layout_constraintEnd_toStartOf="@id/dns_switch"
+        app:layout_constraintStart_toStartOf="@id/status"
+        app:layout_constraintTop_toBottomOf="@id/explanation"
+        tools:visibility="visible"/>
+
     <app.intra.ui.HistoryGraph
             android:id="@+id/graph"
+            app:layout_constraintTop_toTopOf="parent"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"/>
   </androidx.constraintlayout.widget.ConstraintLayout>

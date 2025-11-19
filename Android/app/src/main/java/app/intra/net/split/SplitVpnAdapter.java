@@ -26,7 +26,7 @@ import app.intra.net.doh.Resolver;
 import app.intra.net.doh.ResponseWriter;
 import app.intra.net.doh.Transaction;
 import app.intra.sys.IntraVpnService;
-import com.google.firebase.crash.FirebaseCrash;
+import app.intra.sys.LogWrapper;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -38,6 +38,7 @@ import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Implements a split-tunnel VPN that only receives DNS traffic.  All other traffic skips the VPN.
@@ -45,7 +46,7 @@ import java.util.List;
  * Resolver and ServerConnection.  When responses arrive, it writes them back to the
  * tun device and updates the connection status in DnsVpnServiceController.
  */
-public class SplitVpnAdapter extends VpnAdapter implements ResponseWriter {
+public class SplitVpnAdapter extends VpnAdapter implements ResponseWriter, Runnable {
   private static final String LOG_TAG = "SplitVpnAdapter";
 
   // IP constants
@@ -85,7 +86,6 @@ public class SplitVpnAdapter extends VpnAdapter implements ResponseWriter {
   }
 
   private SplitVpnAdapter(@NonNull IntraVpnService vpnService, ParcelFileDescriptor tunFd) {
-    super(LOG_TAG);
     this.vpnService = vpnService;
     this.tunFd = tunFd;
     in = new FileInputStream(tunFd.getFileDescriptor());
@@ -96,7 +96,7 @@ public class SplitVpnAdapter extends VpnAdapter implements ResponseWriter {
     PrivateAddress privateIpv6Address = new PrivateAddress(IPV6_SUBNET, 120);
     PrivateAddress privateIpv4Address = selectPrivateAddress();
     if (privateIpv4Address == null) {
-      FirebaseCrash.logcat(
+      LogWrapper.log(
           Log.ERROR, LOG_TAG, "Unable to find a private address on which to establish a VPN.");
       return null;
     }
@@ -122,13 +122,13 @@ public class SplitVpnAdapter extends VpnAdapter implements ResponseWriter {
       }
       tunFd = builder.establish();
     } catch (IllegalArgumentException e) {
-      FirebaseCrash.report(e);
+      LogWrapper.logException(e);
       Log.e(LOG_TAG, establishVpnErrorMsg, e);
     } catch (SecurityException e) {
-      FirebaseCrash.report(e);
+      LogWrapper.logException(e);
       Log.e(LOG_TAG, establishVpnErrorMsg, e);
     } catch (IllegalStateException e) {
-      FirebaseCrash.report(e);
+      LogWrapper.logException(e);
       Log.e(LOG_TAG, establishVpnErrorMsg, e);
     }
 
@@ -150,7 +150,7 @@ public class SplitVpnAdapter extends VpnAdapter implements ResponseWriter {
 
     @Override
     public String toString() {
-      return String.format("{ subnet: %s, address: %s, router: %s, prefix: %d }",
+      return String.format(Locale.ROOT, "{ subnet: %s, address: %s, router: %s, prefix: %d }",
           subnet, address, router, prefix);
     }
   }
@@ -167,7 +167,7 @@ public class SplitVpnAdapter extends VpnAdapter implements ResponseWriter {
     try {
       netInterfaces = Collections.list(NetworkInterface.getNetworkInterfaces());
     } catch (SocketException e) {
-      FirebaseCrash.report(e);
+      LogWrapper.logException(e);
       e.printStackTrace();
       return null;
     }
@@ -197,29 +197,34 @@ public class SplitVpnAdapter extends VpnAdapter implements ResponseWriter {
   }
 
   @Override
+  public void start() {
+    new Thread(this, LOG_TAG).start();
+  }
+
+  @Override
   // This thread reads DNS requests from the VPN interface and forwards them via |serverConnection|.
   public void run() {
-    FirebaseCrash.logcat(Log.DEBUG, LOG_TAG, "Query thread starting");
+    LogWrapper.log(Log.DEBUG, LOG_TAG, "Query thread starting");
     if (tunFd == null) {
       // This check is necessary due to a race, where the VPN has been closed and the device regains
       // network connectivity before the service stops. As a result the TUN file descriptor is null
       // at the time the resolver is created.
-      FirebaseCrash.logcat(Log.WARN, LOG_TAG, "VPN/TUN file descriptor is null");
+      LogWrapper.log(Log.WARN, LOG_TAG, "VPN/TUN file descriptor is null");
       return;
     }
 
     ByteBuffer buffer = ByteBuffer.allocate(UDP_MAX_DATAGRAM_LEN);
 
-    while (!isInterrupted()) {
+    while (!Thread.interrupted()) {
       try {
         buffer.clear(); // Reset buffer before reading.
         int length;
         try {
           length = in.read(buffer.array());
         } catch (IOException e) {
-          if (!isInterrupted()) {
-            FirebaseCrash.logcat(Log.ERROR, LOG_TAG, "Failed to read from tun interface.");
-            FirebaseCrash.report(e);
+          if (!Thread.interrupted()) {
+            LogWrapper.log(Log.ERROR, LOG_TAG, "Failed to read from tun interface.");
+            LogWrapper.logException(e);
           }
           return;
         }
@@ -233,7 +238,7 @@ public class SplitVpnAdapter extends VpnAdapter implements ResponseWriter {
           continue;
         }
         if (length < IP_MIN_HEADER_LENGTH) {
-          FirebaseCrash.logcat(Log.WARN, LOG_TAG, "Received malformed IP packet.");
+          LogWrapper.log(Log.WARN, LOG_TAG, "Received malformed IP packet.");
           continue;
         }
         buffer.limit(length);
@@ -248,30 +253,29 @@ public class SplitVpnAdapter extends VpnAdapter implements ResponseWriter {
             ipPacket = new Ipv6Packet(buffer);
           }
         } catch (IllegalArgumentException e) {
-          FirebaseCrash
-              .logcat(Log.WARN, LOG_TAG, "Received malformed IP packet: " + e.getMessage());
+          LogWrapper.log(Log.WARN, LOG_TAG, "Received malformed IP packet: " + e.getMessage());
           continue;
         }
         byte protocol = ipPacket.getProtocol();
         if (protocol != UDP_PROTOCOL) {
-          FirebaseCrash.logcat(Log.WARN, LOG_TAG, getProtocolErrorMessage(protocol));
+          LogWrapper.log(Log.WARN, LOG_TAG, getProtocolErrorMessage(protocol));
           continue;
         }
 
         UdpPacket udpPacket = new UdpPacket(ByteBuffer.wrap(ipPacket.getPayload()));
         if (udpPacket.destPort != DNS_DEFAULT_PORT) {
-          FirebaseCrash.logcat(Log.WARN, LOG_TAG, "Received non-DNS UDP packet");
+          LogWrapper.log(Log.WARN, LOG_TAG, "Received non-DNS UDP packet");
           continue;
         }
 
         if (udpPacket.length == 0) {
-          FirebaseCrash.logcat(Log.INFO, LOG_TAG, "Received interrupt UDP packet.");
+          LogWrapper.log(Log.INFO, LOG_TAG, "Received interrupt UDP packet.");
           continue;
         }
 
         DnsUdpQuery dnsRequest = DnsUdpQuery.fromUdpBody(udpPacket.data);
         if (dnsRequest == null) {
-          FirebaseCrash.logcat(Log.ERROR, LOG_TAG, "Failed to parse DNS request");
+          LogWrapper.log(Log.ERROR, LOG_TAG, "Failed to parse DNS request");
           continue;
         }
         Log.d(
@@ -291,9 +295,9 @@ public class SplitVpnAdapter extends VpnAdapter implements ResponseWriter {
         Resolver.processQuery(vpnService.getServerConnection(),
             dnsRequest, udpPacket.data, this);
       } catch (Exception e) {
-        if (!isInterrupted()) {
-          FirebaseCrash.logcat(Log.WARN, LOG_TAG, "Unexpected exception in UDP loop.");
-          FirebaseCrash.report(e);
+        if (!Thread.interrupted()) {
+          LogWrapper.log(Log.WARN, LOG_TAG, "Unexpected exception in UDP loop.");
+          LogWrapper.logException(e);
         }
       }
     }
@@ -312,7 +316,7 @@ public class SplitVpnAdapter extends VpnAdapter implements ResponseWriter {
         msg = "Received TCP packet.";
         break;
       default:
-        msg = String.format("Received non-UDP IP packet: %d", protocol);
+        msg = String.format(Locale.ROOT, "Received non-UDP IP packet: %d", protocol);
         break;
     }
     return msg;
@@ -345,8 +349,8 @@ public class SplitVpnAdapter extends VpnAdapter implements ResponseWriter {
       try {
         out.write(rawIpResponse);
       } catch (IOException e) {
-        FirebaseCrash.logcat(Log.ERROR, LOG_TAG, "Failed to write to VPN/TUN interface.");
-        FirebaseCrash.report(e);
+        LogWrapper.log(Log.ERROR, LOG_TAG, "Failed to write to VPN/TUN interface.");
+        LogWrapper.logException(e);
         transaction.status = Transaction.Status.INTERNAL_ERROR;
       }
     }
@@ -359,7 +363,7 @@ public class SplitVpnAdapter extends VpnAdapter implements ResponseWriter {
     try {
       tunFd.close();
     } catch (IOException e) {
-      FirebaseCrash.report(e);
+      LogWrapper.logException(e);
     }
   }
 }
